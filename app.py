@@ -1,409 +1,859 @@
 import streamlit as st
-import google.generativeai as genai
 import requests
+import xml.etree.ElementTree as ET # API가 XML 형식일 경우
+import google.generativeai as genai
+
+import xml.etree.ElementTree as ET
 api_key_ai = st.secrets["API_KEY_AI"]
 
+
 CONFIRM_KEY= st.secrets["API_KEY_DATA"]
-genai.configure(api_key=api_key_ai)
-model = genai.GenerativeModel('gemini-3.5-flash')
-
-
-st.set_page_config(
-    page_title="AI 글로벌 지식 멘토",
-    page_icon="🌍",
-    layout="wide"
-)
-
-# ---------------- CSS ---------------- #
 
 st.markdown("""
-<style>
+    <style>
 
-.stApp{
-    background: linear-gradient(180deg,#EAF6FF,#F9FCFF);
-}
+    /* 전체 배경 */
+    .stApp{
+        background: linear-gradient(
+            135deg,
+            #f7fff8,
+            #eefcf2
+        );
+    }
 
-/* 위쪽 여백 */
-.block-container{
-    max-width:1100px;
-    padding-top:2rem;
-}
+    </style>
 
-/* 버튼 */
-.stButton>button{
-    background:#2F80ED;
-    color:white;
-    border:none;
-    border-radius:15px;
-    padding:14px 30px;
-    font-size:22px;
-    font-weight:bold;
-    width:320px;
-    transition:0.3s;
-}
-
-.stButton>button:hover{
-    background:#1565C0;
-    transform:scale(1.03);
-}
-
-/* 배지 */
-.badge{
-    display:inline-block;
-    background:#D6ECFF;
-    color:#1565C0;
-    padding:8px 18px;
-    border-radius:30px;
-    font-weight:bold;
-    font-size:17px;
-}
-
-/* 제목 */
-
-.title{
-    font-size:60px;
-    font-weight:800;
-    color:#1565C0;
-    margin-top:15px;
-}
-
-.subtitle{
-    font-size:24px;
-    color:#444;
-    line-height:1.8;
-}
-
-/* 카드 */
-
-.card{
-    background:white;
-    border-radius:25px;
-    padding:30px;
-    text-align:center;
-    box-shadow:0px 10px 25px rgba(0,0,0,0.08);
-    height:300px;
-}
-
-.card-title{
-    font-size:24px;
-    font-weight:bold;
-    margin-top:10px;
-}
-
-.card-text{
-    color:#666;
-}
-
-/* 파란 박스 */
-
-.info{
-    background:#E9F5FF;
-    border-radius:20px;
-    padding:25px;
-    margin-top:30px;
-}
-
-/* 타임라인 */
-
-.step{
-    text-align:center;
-    font-size:22px;
-    font-weight:bold;
-}
-
-.footer{
-    color:gray;
-    text-align:center;
-    margin-top:60px;
-}
-
-</style>
 """, unsafe_allow_html=True)
 
 
+# 2. 현재 페이지를 '숫자'로 기억하기 (처음엔 0번 페이지)
 if "page" not in st.session_state:
-    st.session_state.page=0
+    st.session_state.page = 0
+if "search_results" not in st.session_state:
+    st.session_state.search_results = None
 
-if st.session_state.page==0:
-    st.markdown(
-        """
-        <br>
-        <div class='badge'>🏛️ 외교부 공공데이터 활용 AI 교육 서비스</div>""",
-        unsafe_allow_html=True
-    )
+
+# 3. 버튼을 누르면 페이지 번호를 바꿔주는 함수
+def go_to_page(page_number):
+    st.session_state.page = page_number
+
+
+def get_soil_data(pnu_code, service_key):
+# API 요청 URL (기술명세서에 있는 엔드포인트 주소)
+
+    url = "http://apis.data.go.kr/1390802/SoilEnviron/SoilCharac/V3/getSoilCharacter"
+
+# 전달할 파라미터 (지번코드, 서비스키 등)
+    params = {
+        'serviceKey': service_key,
+        'PNU_CD': pnu_code,
+
+    }
+
+    try:
+        response = requests.get(url, params=params)
+        if response.status_code == 200:
+            return response.text # 성공 시 데이터 반환
+        else:
+            return None
+    except Exception as e:
+        return str(e)
+
+
+
+
+# =========================
+# 코드표 변환
+# =========================
+
+drainage_map = {
+    "01": "매우양호",
+    "02": "양호",
+    "03": "약간양호",
+    "04": "약간불량",
+    "05": "불량",
+    "06": "매우불량"
+}
+
+depth_map = {
+    "01": "0~25cm",
+    "02": "25~50cm",
+    "03": "50~100cm",
+    "04": "100cm 이상"
+}
+
+texture_map = {
+    "01": "양질조사토",
+    "02": "양질세사토",
+    "03": "양질사토",
+    "04": "세사양토",
+    "05": "사양토",
+    "06": "양토",
+    "07": "미사질양토",
+    "08": "미사질식양토",
+    "09": "식양토"
+}
+
+terrain_map = {
+    "01": "산악지",
+    "02": "구릉지",
+    "03": "산록경사지",
+    "04": "곡간지/선상지",
+    "05": "해성평탄지",
+    "06": "하성평탄지",
+    "07": "고원지",
+    "08": "홍적대지",
+    "09": "용암류대지",
+    "10": "용암류평탄"
+}
+
+landuse_map = {
+    "01": "논",
+    "02": "밭",
+    "03": "과수/상전",
+    "04": "간이초지",
+    "05": "집약초지",
+    "06": "임지"
+}
+
+grade_map = {
+    "01": "1급지",
+    "02": "2급지",
+    "03": "3급지",
+    "04": "4급지",
+    "05": "5급지"
+}
+
+factor_map = {
+    "00": "제외",
+    "01": "없음",
+    "02": "경사",
+    "03": "저습",
+    "04": "사질",
+    "05": "석력",
+    "09": "중점",
+    "10": "경반",
+    "11": "암반",
+    "13": "화산회",
+    "14": "배수불량"
+}
+
+
+# 1. 페이지 번호와 화면에 보여줄 이름을 연결하는 딕셔너리 (사전) 만들기
+page_names = {
+    0: "🏠 홈 (서비스 소개)",
+    1: "1. 재배 환경 입력",
+    2: "2. 농부 성향 입력",
+    3: "3. 맞춤 작물 추천",
+    4: "4. AI 농사 상담소"
+
+}
+
+
+
+
+
+
+# ==========================================
+# 0. 홈 화면
+# ==========================================
+if st.session_state.page == 0:
+        
     st.markdown("""
-        <div class='title'>
-        🌍 AI와 함께 떠나는 세계 탐험
+    <style>
+
+
+    /* 전체 배경 */
+    .stApp{
+        background: linear-gradient(
+            135deg,
+            #f7fff8,
+            #eefcf2
+        );
+    }
+
+    /* Hero 카드 */
+    .hero-card{
+        background:white;
+        padding:60px;
+        border-radius:30px;
+        box-shadow:0 10px 30px rgba(0,0,0,0.08);
+        margin-bottom:30px;
+    }
+
+    /* 배지 */
+    .badge{
+        display:inline-block;
+        background:#e8f9ed;
+        color:#22c55e;
+        padding:10px 18px;
+        border-radius:999px;
+        font-weight:700;
+        margin-bottom:20px;
+    }
+
+    /* 제목 */
+    .hero-title{
+        font-size:55px;
+        font-weight:800;
+        line-height:1.2;
+    }
+
+    .hero-green{
+        color:#22c55e;
+    }
+
+    /* 설명 */
+    .hero-desc{
+        font-size:22px;
+        color:#555;
+        margin-top:15px;
+    }
+
+    /* 추천 카드 */
+    .info-card{
+        background:white;
+        padding:25px;
+        border-radius:20px;
+        text-align:center;
+        border:1px solid #e8e8e8;
+        box-shadow:0 5px 15px rgba(0,0,0,0.05);
+    }
+
+    /* 통계 카드 */
+    .stat-card{
+        background:white;
+        padding:25px;
+        border-radius:20px;
+        text-align:center;
+        box-shadow:0 5px 15px rgba(0,0,0,0.05);
+    }
+
+    .stat-number{
+        font-size:40px;
+        font-weight:800;
+        color:#22c55e;
+    }
+
+    .stat-text{
+        color:#666;
+    }
+    div.stButton > button {
+    background-color: #22c55e;
+    color: white;
+    height: 80px;
+    border-radius: 16px;
+    border: none;
+    }
+
+    div.stButton > button p {
+        font-size: 30px !important;
+        font-weight: 900 !important;
+    }
+
+    div.stButton > button:hover {
+        background-color: #16a34a;
+        transform: translateY(-2px);
+    }
+    </style>
+
+    """, unsafe_allow_html=True)
+
+    # Hero 영역
+    st.markdown("""
+    
+    <div class="hero-card">
+        <div class="badge">
+        🌱 AI 기반 스마트 농업
         </div>
-        """,unsafe_allow_html=True)
+        <div class="hero-title">
+        당신에게 딱 맞는<br>
+        <span class="hero-green">작물을 추천해드립니다</span>
+        </div>
+        <div class="hero-desc">
+        토양 상태, 재배 환경, 농부 성향을 분석하여<br>
+        AI가 가장 적합한 작물을 추천합니다.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    if st.button(
+        "작물 추천 시작하기",
+        use_container_width=True
+    ):
+        go_to_page(1)
 
 
-    left,right=st.columns([1.3,1])
-    with left:
-  
+    st.write("")
+    st.write("")
+
+    # 추천 대상
+    st.subheader("💡 이런 분들에게 추천해요!")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
         st.markdown("""
-        <div class='subtitle'>
-        외교부 공공데이터를 기반으로<br>
-        AI와 대화하며 세계 여러 나라를 재미있게 배워보세요.
-        <br><br>
-        ✔ 수행평가 준비<br>
-        ✔ 국가 탐구 활동<br>
-        ✔ 여행 정보 학습<br>
-        ✔ 한국과의 관계 이해
+        <div class="info-card">
+        <h1>🏡</h1>
+        <h3>주말 농장</h3>
+        <p>무엇을 심을지 고민될 때</p>
         </div>
-        """,unsafe_allow_html=True)
-    with right:
-        st.write("###")
-        st.write("###")
-        st.image(
-            "https://i.pinimg.com/1200x/8a/21/2d/8a212d7fbea909a4898bcb678d8f890e.jpg",
-            width='stretch'
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.markdown("""
+        <div class="info-card">
+        <h1>🪴</h1>
+        <h3>내 집 마당</h3>
+        <p>집 앞 마당에서도 가능</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col3:
+        st.markdown("""
+        <div class="info-card">
+        <h1>👨‍🌾</h1>
+        <h3>초보 농부</h3>
+        <p>AI가 쉽게 안내해드려요</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.write("")
+    st.write("")
+
+
+
+
+# ==========================================
+# 1페이지
+# ==========================================
+elif st.session_state.page == 1:
+    selected=''
+
+
+    # -----------------------------
+    # TITLE CARD
+    # -----------------------------
+    st.progress(20)
+
+    st.markdown("""
+    <div style='text-align:center;padding:20px'>
+        <h1>🌱어디에서 키우실 예정인가요?</h1>
+        <p style='font-size:20px;color:gray'>
+            토지 주소를 입력하면 AI가 최적의 작물을 추천합니다.
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+
+
+    # -----------------------------
+    # ADDRESS INPUT
+    # -----------------------------
+
+
+  
+    st.markdown("#### 📍행정 구역 선택")
+    left,  right = st.columns([3,1])
+    with left:
+        address = st.text_input(
+            "",
+            placeholder="동 / 읍 / 면 / 리 입력"
         )
 
-    st.write("")
-    # ---------------- 특징 ---------------- #
+    adm_cd = ""
+    with right:
+        st.write("")
+        st.write("")  
+        if st.button("🔍 행정 구역 검색"):
 
-    st.markdown("## ✨ 서비스 특징")
+            url = "https://apis.data.go.kr/1741000/StanReginCd/getStanReginCdList"
 
-   
-    c1,c2,c3,c4=st.columns(4)
-    with c1:
-        st.markdown("""
-        <div class='card'>
-        <h1>🏛️</h1>
-        <div class='card-title'>공식 데이터</div>
-        <div class='card-text'>
-        외교부 공공데이터를 활용하여
-        신뢰할 수 있는 정보를 제공합니다.
-        </div>
-        </div>
-        """,unsafe_allow_html=True)
-    with c2:
-        st.markdown("""
-        <div class='card'>
-        <h1>🤖</h1>
-        <div class='card-title'>AI 설명</div>
-        <div class='card-text'>
-        어려운 내용을
-        쉽고 재미있게 설명합니다.
-        </div>
-        </div>
-        """,unsafe_allow_html=True)
-    with c3:
-        st.markdown("""
-        <div class='card'>
-        <h1>🎓</h1>
-        <div class='card-title'>학년별 맞춤</div>
-        <div class='card-text'>
-        초등학생부터
-        고등학생까지
-        수준별 학습이 가능합니다.
-        </div>
-        </div>
-        """,unsafe_allow_html=True)
+            params = {
+                "ServiceKey": CONFIRM_KEY,
+                "pageNo": 1,
+                "numOfRows": 10,
+                "type": "json",
+                "locatadd_nm": address
+            }
 
-    with c4:
-        st.markdown("""
-        <div class='card'>
-        <h1>📝</h1>
-        <div class='card-title'>수행평가</div>
-        <div class='card-text'>
-        보고서 작성과
-        국가 탐구 활동을
-        도와드립니다.
-        </div>
-        </div>
-        """,unsafe_allow_html=True)
+            response = requests.get(url, params=params).json()
 
-    # ---------------- 데이터 활용 ---------------- #
-
-    st.markdown("""
-    <div class='info'>
-
-    # 💡 외교부 공공데이터를 이렇게 활용합니다.
-    ✅ 국가 기본 정보
-    ✅ 우리나라와의 무역 관계
-    ✅ 여행 안전 정보
-    ✅ 국가별 특징
-    ✅ AI가 학생 눈높이에 맞게 설명
-
-    </div>
-    """,unsafe_allow_html=True)
-    st.write("")
+            st.session_state.search_results = response["StanReginCd"][1]["row"]
 
 
-    # ---------------- 버튼 ---------------- #
-
-    col1,col2,col3=st.columns([1,2,1])
-    with col2:
-        if st.button("🚀 세계 탐험 시작하기",width="content"):
-            st.session_state.page=1
-            st.rerun()
-
-    st.markdown("""
-    <div class='footer'>
-    <hr>
-    🌍 AI 글로벌 지식 멘토<br>
-    Powered by 외교부 공공데이터 + Google Gemini AI
-    </div>
-    """,unsafe_allow_html=True)
+    # -----------------------------
+    # SEARCH RESULT
+    # -----------------------------
 
 
-########################################################################
+    if st.session_state.search_results:
 
-elif st.session_state.page == 1:
+        options = {
+            item["locatadd_nm"]: item["region_cd"]
+            for item in st.session_state.search_results
+        }
 
-    st.title("📝 사용자 정보 입력")
-    st.write("AI가 맞춤형으로 설명하기 위해 정보를 입력해주세요.")
+        selected = st.selectbox(
+            "정확한 행정 구역 선택",
+            list(options.keys())
+        )
 
-    st.write("")
+        adm_cd = options[selected]
 
-    name = st.text_input( "🙋 이름",value=st.session_state.get("user_name", "")  )
 
-    # 인기 국가 50개
-    country_list = [
-        "미국", "일본", "중국", "영국", "프랑스",
-        "독일", "이탈리아", "스페인", "캐나다", "호주",
-        "뉴질랜드", "러시아", "우크라이나", "인도", "인도네시아",
-        "베트남", "태국", "필리핀", "말레이시아", "싱가포르",
-        "몽골", "대만", "홍콩", "북한", "멕시코",
-        "브라질", "아르헨티나", "칠레", "페루", "콜롬비아",
-        "남아프리카공화국", "이집트", "케냐", "모로코", "나이지리아",
-        "튀르키예", "사우디아라비아", "아랍에미리트", "카타르", "이스라엘",
-        "이란", "그리스", "스위스", "네덜란드", "벨기에",
-        "스웨덴", "노르웨이", "덴마크", "핀란드", "방글라데시"
-    ]
+    # -----------------------------
+    # LAND TYPE
+    # -----------------------------
 
-    country = st.selectbox(
-        "🌍 궁금한 나라를 선택하세요",
-        country_list,
-        index=None,
-        placeholder="나라를 선택하세요."
+    st.markdown("#### 🌱 토지 종류")
+    mount = st.radio(
+        "",
+        ["일반", "산"],
+        horizontal=True
     )
 
-    level = st.selectbox(
-        "🎓 학습 수준",
-        ["초등학생", "중학생", "고등학생", "성인"],
-        index=1
-    )
+    mountcode = 1 if mount == "일반" else 2
 
-    st.write("")
 
+    # -----------------------------
+    # JIBUN INPUT
+    # -----------------------------
+
+    st.markdown("#### 📝 지번 / 부번 입력")
     col1, col2 = st.columns(2)
 
     with col1:
-        if st.button("⬅ 홈으로"):
-            st.session_state.page = 0
+        jibun = st.text_input("번지", placeholder="예: 123")
+
+    with col2:
+        boobun = st.text_input("상세 지번(없는 경우 입력 안해도 됨)", placeholder="예: 2")
+
+
+    # -----------------------------
+    # PNU CREATE
+    # -----------------------------
+    if address and jibun:
+
+        adm_cd_safe = adm_cd if adm_cd else "000000"
+
+        st.session_state.pnu = (
+            adm_cd_safe +
+            str(mountcode) +
+            jibun.zfill(4) +
+            boobun.zfill(4)
+        )
+    if boobun:
+        st.session_state.full_address = f"{selected} {jibun}-{boobun}"
+    else:
+        st.session_state.full_address = f"{selected} {jibun}"
+
+# -----------------------------
+# NEXT BUTTON
+# -----------------------------
+    st.write("")
+    left, center, right = st.columns([1, 2, 1])
+    with center:
+        if st.button('\n\n다음 단계👉\n\n',use_container_width=True):
+            go_to_page(2)
+            st.rerun()
+
+
+    
+    
+
+
+# ==========================================
+# 2페이지
+# ==========================================
+elif st.session_state.page == 2:
+
+    st.markdown("""
+    <style>
+
+    .stButton > button {
+        width:100%;
+        height:250px;
+        min-width: 250px;   /* 추가 */
+        border-radius:30px;
+        border:2px solid #dfe8df;
+
+        background:white;
+
+        font-size:28px;
+        font-weight:700;
+
+        box-shadow:0 8px 20px rgba(0,0,0,0.06);
+
+        transition:0.3s;
+    }
+
+    .stButton > button:hover {
+        border:3px solid #22c55e;
+        transform:translateY(-5px);
+        box-shadow:0 12px 30px rgba(34,197,94,0.2);
+    }
+
+    </style>
+    """, unsafe_allow_html=True)
+    st.progress(40)
+
+    st.markdown("""
+    <div style='text-align:center;padding:20px'>
+        <h1>🌱 얼마나 자주 가실 수 있나요?</h1>
+        <p style='font-size:20px;color:gray'>
+            방문 가능 횟수에 따라 추천 작물이 달라집니다
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    col1, col2, col3 = st.columns(3,gap="large")
+
+    with col1:
+        if st.button("🌱\n\n주 1회 이상\n\n자주 방문 가능",use_container_width=True):
+  
+            st.session_state.often = "주 1회 이상"
+            go_to_page(3)
             st.rerun()
 
     with col2:
-        if st.button("🤖 AI와 대화 시작"):
+        if st.button("🌾\n\n2주에 1회\n\n보통 수준",use_container_width=True):
+            st.session_state.often = "2주에 1회"
+            go_to_page(3)
+            st.rerun()
 
-            if name == "" or country == "":
-                st.warning("이름과 나라를 입력해주세요.")
-            else:
-                st.session_state.user_name = name
-                st.session_state.country = country
-                st.session_state.user_level = level
+    with col3:
+        if st.button("🍅\n\n한 달에 1회\n\n가끔 방문 가능",use_container_width=True):
+            st.session_state.often = "한 달에 1회"
+            go_to_page(3)
+            st.rerun()
 
-                # 새로운 나라를 선택하면 이전 대화 삭제
-                if "history" in st.session_state:
-                    del st.session_state.history
 
-                st.session_state.page = 2
-                st.rerun()
-
-########################################################################
-
-elif st.session_state.page==2:
+# ===========================
+# 3page 목적 선택 페이지
+# ===========================
+elif st.session_state.page == 3:
     
+    st.markdown("""
+    <style>
 
-    name = st.session_state.get("user_name", "사용자")
-    level = st.session_state.get("user_level", "중학생")
-    search = st.session_state.get("country", "대한민국")
+    .stButton > button {
+        width:100%;
+        height:250px;
+        min-width: 150px;   /* 추가 */
+        border-radius:30px;
+        border:2px solid #dfe8df;
 
+        background:white;
 
-    SERVICE_KEY = CONFIRM_KEY
-    URL_1 = "https://apis.data.go.kr/1262000/AccidentService/getAccidentList"
-    params_1 = {
-            "serviceKey": SERVICE_KEY,
-            "numOfRows": 10,
-            "pageNo": 1,
-            "countryName": search
+        font-size:28px;
+        font-weight:700;
 
-        }
+        box-shadow:0 8px 20px rgba(0,0,0,0.06);
 
-    URL_2="https://apis.data.go.kr/1262000/CountryKorTradeService2/getCountryKorTradeList2"
-    params_2={
-            "serviceKey": SERVICE_KEY,
-            "numOfRows": 10,
-            "pageNo": 1,
-            "cond[country_nm::EQ]": search
-
+        transition:0.3s;
     }
-    # 외교부_국가별 기본정보
+
+    .stButton > button:hover {
+        border:3px solid #22c55e;
+        transform:translateY(-5px);
+        box-shadow:0 12px 30px rgba(34,197,94,0.2);
+    }
+
+    </style>
+                
+    """, unsafe_allow_html=True)
+
+
+    st.progress(60)
+
     
-    #외교부_국가·지역별 경제현황
-    URL_3= "https://apis.data.go.kr/1262000/OverviewEconomicService/OverviewEconomicList"
-    params_3={
-        "serviceKey": SERVICE_KEY,
-        "numOfRows": 10,
-        "pageNo": 1,
-        "cond[country_nm::EQ]": search
+    st.markdown("""
+    <div style='text-align:center;padding:20px'>
+        <h1>🌱 키우는 목적은 무엇인가요?</h1>
+        <p style='font-size:20px;color:gray'>
+        목적에 따라 추천 작물이 달라집니다
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    
+    col1, col2, col3, col4 = st.columns(4, gap="large")
+
+
+
+    
+    with col1:
+        if st.button(  "🧅\n\n식비 절약",use_container_width=True):
+            st.session_state.purpose = "식비 절약"
+            go_to_page(4)
+            st.rerun()
+
+    with col2:
+        if st.button(
+            "😄\n\n관상용 및 힐링",
+            use_container_width=True
+        ):
+            st.session_state.purpose = "관상용 및 힐링"
+            go_to_page(4)
+            st.rerun()
+
+    with col3:
+        if st.button(
+            "🥩🥬\n\n삼겹살 파티용",
+            use_container_width=True
+        ):
+            st.session_state.purpose = "삼겹살 파티용"
+            go_to_page(4)
+            st.rerun()
+
+    with col4:
+        if st.button(
+            "👦\n\n아이들 교육용",
+            use_container_width=True
+        ):
+            st.session_state.purpose = "아이들 교육용"
+            go_to_page(4)
+            st.rerun()
+
+# ==========================================
+# 4페이지
+# ==========================================
+elif st.session_state.page == 4:
+    st.markdown("""
+    <style>
+
+    .stButton > button {
+        width:100%;
+        height:250px;
+        min-width: 150px;   /* 추가 */
+        border-radius:30px;
+        border:2px solid #dfe8df;
+
+        background:white;
+
+        font-size:28px;
+        font-weight:700;
+
+        box-shadow:0 8px 20px rgba(0,0,0,0.06);
+
+        transition:0.3s;
     }
-    #외교부_국가·지역별 정치현항
-    URL_4= "https://apis.data.go.kr/1262000/OverviewPoliticService/getOverviewPoliticList"
-    params_4={
-        "serviceKey": SERVICE_KEY,
-        "numOfRows": 10,
-        "pageNo": 1,
-        "cond[country_nm::EQ]": search
+
+    .stButton > button:hover {
+        border:3px solid #22c55e;
+        transform:translateY(-5px);
+        box-shadow:0 12px 30px rgba(34,197,94,0.2);
     }
 
-    response1 = requests.get(URL_1, params=params_1).text
-    response2 = requests.get(URL_2, params=params_2).text
-    response3 = requests.get(URL_3, params=params_3).text
-    response4 = requests.get(URL_4, params=params_4).text
+    </style>
+                
+    """, unsafe_allow_html=True)
 
-    if "history" not in st.session_state:
-        st.session_state.history=[{"role":"user",
-                                "parts":[{"text":
-                                            f"""나라에 대한 외교부에서 가져온 사전 정보를 보내줄게
-                                            사건사고 예방정보 : {response1}
-                                            외교부_국가∙지역별 우리나라와의 무역관계:{response2}
-                                            외교부_국가·지역별 경제현황: {response3}
-                                            외교부_국가·지역별 정치현항: {response4}
 
-                                            사용자의 이름은 {name}이다.
+    st.progress(80)
 
-                                            사용자는 {level}이다.
+    
+    st.markdown("""
+    <div style='text-align:center;padding:20px'>
+        <h1>🌱심을 계절이 언제 인가요?</h1>
+        <p style='font-size:20px;color:gray'>
+        계절에 따라 추천 작물이 달라집니다
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
 
-                                            답변은 반드시 {level}의 눈높이에 맞게 설명한다.
+    
+    col1, col2, col3, col4 = st.columns(4, gap="large")
 
-                                            어려운 용어는 쉽게 풀어서 설명하고,
-                                            예시를 많이 들어 이해하기 쉽게 설명한다.
+    with col1:
+        if st.button("🌸\n\n봄",use_container_width=True):
+            st.session_state.season = "봄"
+            go_to_page(5)
+  
+    with col2:
+        if st.button("🌞\n\n여름",use_container_width=True):
+            st.session_state.season = "여름"
+            go_to_page(5)
+  
 
-                                            질문한 나라에 대해 경제, 문화, 역사, 관광, 한국과의 관계 등을
-                                            외교부 데이터를 바탕으로 정확하게 설명한다.
+    with col3:  
 
-                                            사용자의 이름을 가끔 불러주면서 친근하게 대화한다.
-                                            }}"""}]}]
+        if st.button("🍂\n\n가을",use_container_width=True):
+            st.session_state.season = "가을"
+            go_to_page(5)
 
-    for message in st.session_state.history[1:]:
-        if message["role"] == "user":
-            with st.chat_message("user"):
-                st.markdown(message["parts"][0]["text"])
-        else:
-            with st.chat_message("assitant"):
-                st.markdown(message["parts"][0]["text"])
 
-    user_input=st.chat_input(f'{search} 대하여 궁금한 내용을 입력하세요')
-    if user_input:
-        with st.chat_message("user"):
-            st.markdown(user_input)
-        with st.chat_message("assistant"):
-            chat=model.start_chat(history=st.session_state.history)
-            response= chat.send_message(user_input)
-            st.markdown(response.text)
-        st.session_state.history.append({"role":"user","parts":[{"text":user_input}]})
-        st.session_state.history.append({"role":"model","parts":[{"text":response.text}]})
+    with col4:
+        if st.button("⛄\n\n겨울",use_container_width=True):
+            st.session_state.season = "겨울"
+            go_to_page(5)
+
+
+
+
+# ==========================================
+# 5페이지
+# ==========================================
+elif st.session_state.page == 5:
+    st.markdown("""
+    <style>
+
+    div.stButton > button p {
+        font-size: 30px !important;
+        font-weight: 900 !important;
+    }
+
+    div.stButton > button:hover {
+        background-color: #16a34a;
+        transform: translateY(-2px);
+    }
+    </style>
+
+    """, unsafe_allow_html=True)
+    st.empty()
+    address = st.session_state.get("full_address", "")
+    st.markdown(f"""
+    <div style='text-align:center;padding:20px'>
+        <p style="font-size:26px;color:#555;">
+            <b>🍅{address}</b>에서 기를 수 있는
+        </p>
+        <h1 style="color:#22c55e;">
+            맞춤 작물을 추천해드립니다
+        </h1>
+
+    </div>
+    """, unsafe_allow_html=True)
+
+# =========================
+# Gemini에 전달할 데이터
+# =========================
+
+
+    with st.spinner("🌱 토양 정보를 분석하는 중입니다..."):
+        result = get_soil_data(st.session_state["pnu"], CONFIRM_KEY)
+        
+    if result:
+        root = ET.fromstring(result)
+        item = root.find(".//item")
+        soil_data = {
+        "배수등급": drainage_map.get(
+            item.findtext("Soildra_Cd"),
+            "알수없음"
+        ),
+
+        "유효토심": depth_map.get(
+            item.findtext("Vldsoildep_Cd"),
+            "알수없음"
+        ),
+
+        "표토토성": texture_map.get(
+            item.findtext("Surtture_Cd"),
+            "알수없음"
+        ),
+
+        "분포지형": terrain_map.get(
+            item.findtext("Soil_Type_Geo_Cd"),
+            "알수없음"
+        ),
+
+        "토지이용추천": landuse_map.get(
+            item.findtext("Soil_Use_Rec_Cd"),
+            "알수없음"
+        ),
+
+        "밭적성등급": grade_map.get(
+            item.findtext("Pfld_Grd_Cd"),
+            "알수없음"
+        ),
+
+        "과수적성등급": grade_map.get(
+            item.findtext("Fruit_Grd_Cd"),
+            "알수없음"
+        ),
+
+        "밭저해요인": factor_map.get(
+            item.findtext("Upland_Factor_Cd"),
+            "알수없음"
+        ),
+
+        "과수저해요인": factor_map.get(
+            item.findtext("Fruit_Factor_Cd"),
+            "알수없음"
+        )
+    }
+        print(soil_data)
+        genai.configure(api_key=api_key_ai)
+        model = genai.GenerativeModel('gemini-3.5-flash' )
+        context = f"""
+                너는 전문 농업 컨설턴트이다.
+
+                사용자는 초보 농부이다.
+
+                방문 가능 빈도:
+                {st.session_state["often"]}
+
+                재배 목적:
+                {st.session_state["purpose"]}
+
+                심을 계절:
+                {st.session_state["season"]}
+
+                토양 정보:
+                {soil_data}
+
+                판단 기준:
+
+                - 방문 가능 빈도가 낮으면 관리가 쉬운 작물을 우선 추천
+                - 방문 가능 빈도가 높으면 관리가 필요한 작물도 추천 가능
+                - 식비 절약이면 수확량이 많고 활용도가 높은 작물 우선
+                - 관상용 및 힐링이면 보기 좋고 키우기 쉬운 작물 우선
+                - 삼겹살 파티용이면 상추, 깻잎 등 쌈채소 계열 우선
+                - 아이들 교육용이면 성장 과정이 잘 보이는 작물 우선
+                - 더 간결하게 한 작물당 3줄 정도로 보기 쉽게
+                -봄에 심을 거면 봄에 심어야하는 식물 우선
+                -여름에 심을 거면 여름에 심어야하는 식물 우선
+                -가을에  심을 거면 가을에 심어야하는 식물 우선
+                -겨울에 심을 거면 겨울에 심어야하는 식물 우선
+
+                위 조건과 토양 정보를 함께 고려하여
+                작물 TOP3를 추천하시오.
+                """
+        with st.spinner("🤖 AI가 작물을 추천하는 중입니다..."):
+                response=model.generate_content(context)
+        st.write(response.text)
+
+
+
+    else:
+        st.error("데이터 불러오기 실패")
+    
+            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
